@@ -1,5 +1,6 @@
-/* Continue Movies 1.3.0 — experimental add-on for original Lampa.
+/* Continue Movies 1.4.0 — experimental add-on for original Lampa.
  * Read-only history/progress, native ContentRows, no player overrides or own network calls.
+ * The only write: empty name/author/description of its own entry in the Lampa plugin list.
  * Existing row ID retained so an in-place update preserves its settings.
  */
 (function () {
@@ -8,13 +9,20 @@
     var TITLE = 'Продолжить просмотр — фильмы';
     var FINISH = 95;
     var LIMIT = 20;
+    // Shown in Settings > Extensions. Lampa stores plugins added by URL without these fields.
+    var PLUGIN_URL = 'oleksii1984.github.io/lampa-plugins/continue-movies-v1.js';
+    var INFO = {
+        name: 'Продолжить просмотр — фильмы',
+        author: '@oleksii1984',
+        descr: 'Ряд на главной с фильмами, которые вы начали смотреть'
+    };
     var lastSignature = null;
     var warnings = 0;
 
     function warn(error) {
         if (warnings >= 5 || typeof console === 'undefined' || !console.warn) return;
         warnings++;
-        console.warn('[Continue Movies 1.3] ' + (error && error.message || error));
+        console.warn('[Continue Movies 1.4] ' + (error && error.message || error));
     }
     function isMovie(card) {
         if (!card || card.id === undefined || card.id === null || card.id === '') return false;
@@ -169,6 +177,25 @@
             active.activity.refresh();
         } catch (error) { warn(error); }
     }
+    function describe(api) {
+        // Fill only empty fields of this plugin's own entry, so a name set by hand is kept.
+        try {
+            if (!api.Plugins || typeof api.Plugins.get !== 'function' || typeof api.Plugins.save !== 'function') return;
+            var list = api.Plugins.get();
+            if (!Array.isArray(list)) return;
+            var changed = false;
+            list.forEach(function (plugin) {
+                if (!plugin || typeof plugin !== 'object' || String(plugin.url || '').toLowerCase().indexOf(PLUGIN_URL) === -1) return;
+                ['name', 'author', 'descr'].forEach(function (field) {
+                    if (!plugin[field]) {
+                        plugin[field] = INFO[field];
+                        changed = true;
+                    }
+                });
+            });
+            if (changed) api.Plugins.save();
+        } catch (error) { warn(error); }
+    }
     function start() {
         if (window[NAME]) return;
         var api = window.Lampa;
@@ -181,6 +208,7 @@
         try {
             api.ContentRows.add({name: NAME, title: TITLE, index: 2, screen: ['main'], call: rowCall});
             window[NAME] = true;
+            describe(api);
             if (api.Listener && typeof api.Listener.follow === 'function' && api.Activity && typeof api.Activity.active === 'function') {
                 api.Listener.follow('activity', onActivity);
             }
