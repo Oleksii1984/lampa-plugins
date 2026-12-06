@@ -1,4 +1,4 @@
-/* Continue Movies 1.2.0 — experimental add-on for original Lampa.
+/* Continue Movies 1.3.0 — experimental add-on for original Lampa.
  * Read-only history/progress, native ContentRows, no player overrides or own network calls.
  * Existing row ID retained so an in-place update preserves its settings.
  */
@@ -14,7 +14,7 @@
     function warn(error) {
         if (warnings >= 5 || typeof console === 'undefined' || !console.warn) return;
         warnings++;
-        console.warn('[Continue Movies 1.2] ' + (error && error.message || error));
+        console.warn('[Continue Movies 1.3] ' + (error && error.message || error));
     }
     function isMovie(card) {
         if (!card || card.id === undefined || card.id === null || card.id === '') return false;
@@ -76,23 +76,53 @@
         // old versions return only a percent. readProgress handles both.
         return readProgress(api.Timeline.watched(card, true));
     }
+    function timecodes(api) {
+        // Raw Lampa timecodes; read once and only when original titles collide.
+        try {
+            if (api.Storage && typeof api.Storage.get === 'function' && typeof api.Timeline.filename === 'function') {
+                var all = api.Storage.get(api.Timeline.filename(), {});
+                if (all && typeof all === 'object') return all;
+            }
+        } catch (error) { warn(error); }
+        return null;
+    }
+    function owner(api, records, card) {
+        // Remakes share one timecode (hash of original_title). Since late 2026 Lampa also stores
+        // which card wrote it. Returns true/false when known, null for older records.
+        if (!records || typeof api.Timeline.link !== 'function' || !api.Utils || typeof api.Utils.hash !== 'function') return null;
+        var record = records[api.Utils.hash(card.original_title)];
+        var meta = api.Timeline.link(card);
+        if (!record || typeof record !== 'object' || !record.card || !meta || !meta.card) return null;
+        return String(record.card) === String(meta.card);
+    }
     function select(api) {
         var blocked = blockedKeys(api);
+        var history = getList(api, 'history');
+        var titles = Object.create(null);
+        history.forEach(function (card) {
+            if (isMovie(card) && card.original_title) titles[card.original_title] = (titles[card.original_title] || 0) + 1;
+        });
+        var records;
         var seen = Object.create(null);
+        var claimed = Object.create(null);
         var list = [];
-        getList(api, 'history').forEach(function (card, index) {
+        history.forEach(function (card, index) {
             // Lampa stores movie progress under hash(original_title); without it there is no own record.
             if (!isMovie(card) || !card.original_title) return;
             var id = key(card);
-            // Remakes with the same original title share one record: keep the most recently opened card.
-            var title = 'title:' + card.original_title;
-            if (blocked[id] || seen[id] || seen[title]) return;
-            seen[id] = seen[title] = true;
+            var title = card.original_title;
+            if (blocked[id] || seen[id] || claimed[title]) return;
+            seen[id] = true;
             try {
-                var p = progress(api, card);
-                if (p && p.percent > 0 && p.percent < FINISH) {
-                    list.push({card: card, index: index, updated: p.updated});
+                if (titles[title] > 1) {
+                    if (records === undefined) records = timecodes(api);
+                    if (owner(api, records, card) === false) return;
                 }
+                var p = progress(api, card);
+                if (!p || p.percent <= 0) return;
+                // The shared record now belongs to this card; other cards with the same title are skipped.
+                claimed[title] = true;
+                if (p.percent < FINISH) list.push({card: card, index: index, updated: p.updated});
             } catch (error) { warn(error); }
         });
         return list.sort(function (a, b) {
